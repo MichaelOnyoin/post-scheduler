@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@google/genai": "^3.9.0",
+    "@zernio/node": "^0.4.296",
     "dayjs": "^1.11.23",
     "next": "16.5.1",
     "react": "19.3.1",

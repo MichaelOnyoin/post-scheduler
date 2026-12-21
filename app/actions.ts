@@ -13,8 +13,11 @@ import { revalidatePath } from "next/cache";
 import { GoogleGenAI } from "@google/genai";
 import { createPost } from "@/lib/posts";
 import { MAX_POST_LENGTH } from "@/lib/utils";
+import Zernio, { ZernioV2Error } from "@zernio/node";
 
-const MODEL = "gemini-3-flash-preview";
+const zernio = new Zernio();
+
+const MODEL = "gemini-3.1-flash-lite";
 
 let cachedClient: GoogleGenAI | null = null;
 
@@ -91,7 +94,29 @@ export async function schedulePostAction(
     return { success: false, message: "Pick a time in the future.", ...fallback };
   }
 
-  const post = createPost({ content, scheduledFor: when.toISOString() });
+  const accountId = process.env.ZERNIO_TWITTER_ACCOUNT_ID;
+  const youtubeAccountId = process.env.YOUTUBE_ACCOUNT_ID;
+if (!accountId) {
+  return {
+    success: false,
+    message: "ZERNIO_TWITTER_ACCOUNT_ID is not configured.",
+    ...fallback,
+  };
+}
+
+try {
+  const post = await zernio.v2.posts.createPost({
+    body: {
+      content,
+      platforms: [
+        { platform: "twitter", accountId },
+       // { platform: "youtube", accountId: process.env.YOUTUBE_ACCOUNT_ID }
+
+      ],
+      scheduledFor: when.toISOString(),
+    },
+  });
+
   revalidatePath("/");
 
   return {
@@ -105,4 +130,16 @@ export async function schedulePostAction(
     content: "",
     scheduledFor: post.scheduledFor,
   };
+} catch (error) {
+  console.error("schedulePostAction failed", error);
+
+  return {
+    success: false,
+    message:
+      error instanceof ZernioV2Error
+        ? `Zernio rejected the post (${error.code}).`
+        : "Could not reach Zernio. Please try again.",
+    ...fallback,
+  };
+}
 }

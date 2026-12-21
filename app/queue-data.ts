@@ -1,6 +1,10 @@
 import { connection } from 'next/server';
 import { getPosts } from "@/lib/posts";
 import { formatRelativeTime, groupPosts } from "@/lib/utils";
+import Zernio from "@zernio/node";
+
+// Keep your existing imports for connection, formatRelativeTime, and groupPosts.
+const zernio = new Zernio();
 
 
 /** Precomputes every label so the Client Component never formats a date. */
@@ -37,10 +41,50 @@ export function enrichPosts(posts: Post[], nowMs: number): EnrichedPost[] {
 export async function getQueueGroups(): Promise<
   Record<PostStatus, EnrichedPost[]>
 > {
-  //const now = new Date();
   await connection();
-  // return groupPosts(enrichPosts(getPosts(), Date.now()));
-  return groupPosts(enrichPosts(getPosts(), Date.now()));
+
+  const accountId = process.env.ZERNIO_TWITTER_ACCOUNT_ID;
+  if (!accountId) {
+    throw new Error("ZERNIO_TWITTER_ACCOUNT_ID is not set in .env.local");
+  }
+
+  const posts: Post[] = [];
+
+  // The SDK's *All method handles pagination.
+  for await (const post of zernio.v2.posts.listPostsAll({
+    query: { accountId },
+  })) {
+    const status: PostStatus | null =
+      post.status === "scheduled" || post.status === "publishing"
+        ? "scheduled"
+        : post.status === "draft" || post.status === "pending_approval"
+          ? "draft"
+          : post.status === "published"
+            ? "posted"
+            : null;
+
+    // The current UI has no categories for failed, partial, or cancelled posts.
+    if (!status) continue;
+
+    posts.push({
+      _id: post.id,
+      content: post.content ?? "(Post content unavailable)",
+      scheduledFor: post.scheduledFor ?? "",
+      status,
+    });
+  }
+
+  // Keep the soonest scheduled posts first; unscheduled items go last.
+  posts.sort((a, b) => {
+    const aTime = Date.parse(a.scheduledFor);
+    const bTime = Date.parse(b.scheduledFor);
+    return (
+      (Number.isNaN(aTime) ? Infinity : aTime) -
+      (Number.isNaN(bTime) ? Infinity : bTime)
+    );
+  });
+
+  return groupPosts(enrichPosts(posts, Date.now()));
 }
 
 
